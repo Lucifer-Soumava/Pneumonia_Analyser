@@ -1,0 +1,201 @@
+
+# ==========================================
+# PNEUMOAI
+# Python Backend + React Vite Frontend
+# ==========================================
+
+
+# ------------------------------------------
+# ENVIRONMENT VARIABLES & SECRETS
+# ------------------------------------------
+.env
+.env.*
+!.env.example
+!.env.template
+
+backend/.env
+frontend/.env
+backend/.env.*
+frontend/.env.*
+
+secrets/
+credentials/
+*.pem
+*.key
+
+
+# ------------------------------------------
+# PYTHON BACKEND
+# ------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+venv/
+.venv/
+env/
+ENV/
+
+# Python packaging
+build/
+dist/
+*.egg
+*.egg-info/
+.eggs/
+wheels/
+
+# Testing & coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+.mypy_cache/
+.dmypy.json
+.pyre/
+.ruff_cache/
+.pytype/
+
+# Logs
+*.log
+logs/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Python IDE
+.spyderproject/
+.spyproject/
+.ropeproject/
+
+
+# ------------------------------------------
+# MACHINE LEARNING MODEL FILES
+# ------------------------------------------
+*.h5
+*.hdf5
+*.keras
+*.pt
+*.pth
+*.onnx
+*.pb
+*.tflite
+*.ckpt
+*.safetensors
+
+# Serialized models
+*.pkl
+*.pickle
+*.joblib
+
+# ML checkpoints and experiments
+checkpoints/
+saved_model/
+lightning_logs/
+mlruns/
+mlartifacts/
+wandb/
+.tensorboard/
+
+# Dataset directories
+datasets/
+data/raw/
+data/processed/
+
+
+# ------------------------------------------
+# REACT + VITE FRONTEND
+# ------------------------------------------
+frontend/node_modules/
+frontend/dist/
+frontend/dist-ssr/
+frontend/build/
+frontend/.vite/
+
+# Package manager logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Frontend testing
+frontend/coverage/
+frontend/playwright-report/
+frontend/test-results/
+frontend/.nyc_output/
+
+# Storybook
+frontend/storybook-static/
+
+
+# ------------------------------------------
+# UPLOADS & GENERATED FILES
+# ------------------------------------------
+backend/uploads/
+backend/storage/
+uploads/
+storage/
+
+# Temporary exports
+exports/
+reports/generated/
+*.tmp
+*.temp
+
+
+# ------------------------------------------
+# DATABASE FILES
+# ------------------------------------------
+*.sqlite
+*.sqlite3
+*.db
+
+
+# ------------------------------------------
+# VS CODE & OTHER IDEs
+# ------------------------------------------
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+
+.idea/
+*.iml
+
+# Vim
+*.swp
+*.swo
+
+
+# ------------------------------------------
+# OPERATING SYSTEM
+# ------------------------------------------
+.DS_Store
+.DS_Store?
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/
+.Spotlight-V100
+.Trashes
+
+
+# ------------------------------------------
+# TEMPORARY FILES
+# ------------------------------------------
+.cache/
+.temp/
+.tmp/
+*.pid
+*.pid.lock
+*.seed
+*.bak
+*.orig
+*~
+
+
+# ------------------------------------------
+# LOCAL CONFIGURATION
+# ------------------------------------------
+config.local.*
