@@ -1,139 +1,346 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Sidebar } from './components/Sidebar'
+import { TopHeader } from './components/TopHeader'
+import { AnalysisResultCard } from './components/AnalysisResultCard'
+import { FileUploadZone } from './components/FileUploadZone'
+import { RecentScansView } from './components/RecentScansView'
+import { RecentScansStrip } from './components/RecentScansStrip'
+import {
+  createThumbnailDataUrl,
+  loadScanHistory,
+  saveScanHistory,
+} from './utils/scanHistory'
 
-const ACCEPTED_FILES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
+const ACCEPTED_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
+])
 
-function UploadIcon() {
-  return <span aria-hidden="true" className="upload-icon">↥</span>
+const ACCEPTED_EXTENSIONS = /\.(jpe?g|png|webp|pdf)$/i
+
+function isSupportedFile(file) {
+  if (!file) return false
+  if (file.type) return ACCEPTED_MIME_TYPES.has(file.type)
+  return ACCEPTED_EXTENSIONS.test(file.name || '')
 }
 
 export default function App() {
-  const [sidebarOpen, setSidebarOpen] = useState(true)
-  const [isDragging, setIsDragging] = useState(false)
-  const [apiOnline, setApiOnline] = useState(null)
-  const [result, setResult] = useState(null)
-  const [imagePreview, setImagePreview] = useState(null)
-  const [message, setMessage] = useState('Drop a chest X-ray to begin analysis.')
-  const inputRef = useRef(null)
+  const [activeTab, setActiveTab] = useState('analysis')
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
-  useEffect(() => {
+  const [apiOnline, setApiOnline] = useState(null)
+  const [isDragging, setIsDragging] = useState(false)
+  const [uploadStatus, setUploadStatus] = useState('idle') // idle | uploading | processing | success | error
+  const [statusMessage, setStatusMessage] = useState('')
+  const [selectedFile, setSelectedFile] = useState(null)
+
+  const [result, setResult] = useState(null)
+  const [resultTimestamp, setResultTimestamp] = useState(null)
+  const [imagePreview, setImagePreview] = useState(null)
+
+  const [scanHistory, setScanHistory] = useState(() => loadScanHistory())
+
+  const objectUrlRef = useRef(null)
+  const processingTimerRef = useRef(null)
+
+  const revokeObjectUrl = useCallback(() => {
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current)
+      objectUrlRef.current = null
+    }
+  }, [])
+
+  const checkHealth = useCallback(() => {
+    setApiOnline(null)
     fetch('/api/health')
       .then((response) => setApiOnline(response.ok))
       .catch(() => setApiOnline(false))
   }, [])
 
-  useEffect(() => () => {
-    if (imagePreview) URL.revokeObjectURL(imagePreview)
-  }, [imagePreview])
+  useEffect(() => {
+    checkHealth()
+  }, [checkHealth])
 
-  const handleFile = async (file) => {
-    if (!file) return
-    if (!ACCEPTED_FILES.includes(file.type)) {
-      setMessage('Please drop a JPG, PNG, WEBP, or PDF file.')
-      return
+  useEffect(() => {
+    return () => {
+      revokeObjectUrl()
+      if (processingTimerRef.current) {
+        clearTimeout(processingTimerRef.current)
+      }
     }
+  }, [revokeObjectUrl])
 
-    setResult(null)
-    setImagePreview(URL.createObjectURL(file))
-    setMessage(`Uploading ${file.name}…`)
-    const formData = new FormData()
-    formData.append('file', file)
+  const handleFile = useCallback(
+    async (file) => {
+      if (!file) return
 
-    try {
-      const response = await fetch('/api/analyze', { method: 'POST', body: formData })
-      const responseText = await response.text()
-      let payload = {}
-
-      if (responseText) {
-        try {
-          payload = JSON.parse(responseText)
-        } catch {
-          if (response.ok) throw new Error('The analysis server returned an invalid response.')
-        }
+      if (processingTimerRef.current) {
+        clearTimeout(processingTimerRef.current)
+        processingTimerRef.current = null
       }
 
-      if (!response.ok) {
-        throw new Error(
-          payload.detail ||
-          'The analysis server did not return a response. Make sure the backend is running on port 8000.',
+      setSelectedFile({ name: file.name, size: file.size })
+
+      if (!isSupportedFile(file)) {
+        setUploadStatus('error')
+        setStatusMessage('Please select a JPG, PNG, WEBP, or PDF file.')
+        return
+      }
+
+      setResult(null)
+      setResultTimestamp(null)
+      revokeObjectUrl()
+
+      if (file.type !== 'application/pdf') {
+        const previewUrl = URL.createObjectURL(file)
+        objectUrlRef.current = previewUrl
+        setImagePreview(previewUrl)
+      } else {
+        setImagePreview(null)
+      }
+
+      setUploadStatus('uploading')
+      setStatusMessage(`Uploading ${file.name}…`)
+
+      processingTimerRef.current = setTimeout(() => {
+        setUploadStatus((current) =>
+          current === 'uploading' ? 'processing' : current,
+        )
+        setStatusMessage('Running pneumonia screening model…')
+      }, 300)
+
+      const formData = new FormData()
+      formData.append('file', file)
+
+      try {
+        const response = await fetch('/api/analyze', {
+          method: 'POST',
+          body: formData,
+        })
+
+        if (processingTimerRef.current) {
+          clearTimeout(processingTimerRef.current)
+          processingTimerRef.current = null
+        }
+
+        const responseText = await response.text()
+        let payload = {}
+
+        if (responseText) {
+          try {
+            payload = JSON.parse(responseText)
+          } catch {
+            if (response.ok) {
+              throw new Error('The analysis server returned an invalid response.')
+            }
+          }
+        }
+
+        if (!response.ok) {
+          throw new Error(
+            payload.detail ||
+              'The analysis server did not return a response. Make sure the backend is running on port 8000.',
+          )
+        }
+
+        if (!payload.diagnosis || typeof payload.confidence !== 'number') {
+          throw new Error('The analysis server returned an incomplete result.')
+        }
+
+        const analyzedAt = new Date().toISOString()
+        const thumbnail = await createThumbnailDataUrl(file)
+
+        const newEntry = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          fileName: payload.fileName || file.name,
+          diagnosis: payload.diagnosis,
+          confidence: payload.confidence,
+          class: payload.class,
+          analyzedAt,
+          thumbnail,
+        }
+
+        setResult(payload)
+        setResultTimestamp(analyzedAt)
+        setUploadStatus('success')
+        setStatusMessage('Analysis complete.')
+        setApiOnline(true)
+
+        setScanHistory((prev) => {
+          const next = [newEntry, ...prev].slice(0, 25)
+          saveScanHistory(next)
+          return next
+        })
+      } catch (error) {
+        if (processingTimerRef.current) {
+          clearTimeout(processingTimerRef.current)
+          processingTimerRef.current = null
+        }
+        setUploadStatus('error')
+        setStatusMessage(
+          error instanceof Error ? error.message : 'Unable to analyze file.',
         )
       }
-      if (!payload.diagnosis || typeof payload.confidence !== 'number') {
-        throw new Error('The analysis server returned an incomplete result.')
+    },
+    [revokeObjectUrl],
+  )
+
+  // Support clipboard paste (Ctrl/Cmd + V) for chest X-ray images on the analysis view
+  useEffect(() => {
+    const handlePaste = (event) => {
+      if (activeTab !== 'analysis') return
+      const target = event.target
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return
       }
-      setResult(payload)
-      setMessage('Analysis complete.')
-    } catch (error) {
-      setMessage(error.message)
+
+      const files = event.clipboardData?.files
+      if (files && files.length > 0) {
+        event.preventDefault()
+        handleFile(files[0])
+      }
     }
-  }
+
+    window.addEventListener('paste', handlePaste)
+    return () => window.removeEventListener('paste', handlePaste)
+  }, [activeTab, handleFile])
+
+  const handleClearResult = useCallback(() => {
+    revokeObjectUrl()
+    setResult(null)
+    setResultTimestamp(null)
+    setImagePreview(null)
+    setSelectedFile(null)
+    setUploadStatus('idle')
+    setStatusMessage('')
+  }, [revokeObjectUrl])
+
+  const handleInspectScan = useCallback(
+    (scan) => {
+      revokeObjectUrl()
+      setResult({
+        fileName: scan.fileName,
+        diagnosis: scan.diagnosis,
+        confidence: scan.confidence,
+        class: scan.class,
+      })
+      setResultTimestamp(scan.analyzedAt)
+      setImagePreview(scan.thumbnail || null)
+      setSelectedFile(null)
+      setUploadStatus('idle')
+      setStatusMessage('')
+      setActiveTab('analysis')
+    },
+    [revokeObjectUrl],
+  )
+
+  const handleDeleteScan = useCallback((id) => {
+    setScanHistory((prev) => {
+      const next = prev.filter((item) => item.id !== id)
+      saveScanHistory(next)
+      return next
+    })
+  }, [])
+
+  const handleClearHistory = useCallback(() => {
+    setScanHistory([])
+    saveScanHistory([])
+  }, [])
 
   return (
-    <div className={`app-shell ${sidebarOpen ? '' : 'sidebar-closed'}`}>
-      <aside className="sidebar" aria-label="Navigation">
-        <div className="brand"><span className="brand-mark">✦</span><span>Pneumo<span>AI</span></span></div>
-        <nav>
-          <button className="nav-item active"><span>⌂</span> New analysis</button>
-          <button className="nav-item"><span>◷</span> Recent scans</button>
-        </nav>
-        <div className="sidebar-footer">
-          <div className="status-dot" />
-          <span>{apiOnline === null ? 'Connecting…' : apiOnline ? 'API connected' : 'API offline'}</span>
-        </div>
-      </aside>
+    <div className="flex min-h-dvh bg-[#F8FAFC] text-slate-900">
+      <Sidebar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+        apiOnline={apiOnline}
+        onRetryHealth={checkHealth}
+        scanCount={scanHistory.length}
+      />
 
-      <main className="workspace">
-        <header>
-          <button className="menu-button" onClick={() => setSidebarOpen((open) => !open)} aria-label="Toggle sidebar">☰</button>
-          <div className="header-copy"><span>Clinical support tool</span><small>For research use only</small></div>
-        </header>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <TopHeader
+          activeTab={activeTab}
+          sidebarCollapsed={sidebarCollapsed}
+          onExpandSidebar={() => setSidebarCollapsed(false)}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+        />
 
-        <section className="hero" aria-live="polite">
-          <div className="eyebrow">XRAY INTELLIGENCE</div>
-          <h1>Bring clarity to every chest X-ray.</h1>
-          <p>Drop an image or PDF below to receive an AI-assisted pneumonia assessment.</p>
-          {result && (
-            <article className={`result-card ${result.class}`}>
-              <div className="result-content">
-                <div className="scan-preview">
-                  <img src={imagePreview} alt={`Uploaded chest X-ray: ${result.fileName}`} />
-                </div>
-                <div className="result-response">
-                  <h2>{result.diagnosis}</h2>
-                  <div className="confidence-heading">
-                    <span>Confidence level</span>
-                    <strong>{result.confidence}%</strong>
+        <main className="flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-10">
+          <div className="mx-auto w-full max-w-4xl">
+            {activeTab === 'analysis' ? (
+              <div className="space-y-6">
+                {/* Page heading */}
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-2 rounded-full border border-teal-200/80 bg-teal-50 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-teal-800">
+                    Radiograph Screening
                   </div>
-                  <div className="confidence-track" role="progressbar" aria-label="Confidence level" aria-valuemin="0" aria-valuemax="100" aria-valuenow={result.confidence}>
-                    <span style={{ width: `${result.confidence}%` }} />
-                  </div>
+                  <h1 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
+                    Chest X-Ray Pneumonia Analysis
+                  </h1>
+                  <p className="max-w-2xl text-sm leading-relaxed text-slate-500">
+                    Upload a chest X-ray image to run automated pneumonia classification and review
+                    model confidence alongside the radiograph preview.
+                  </p>
                 </div>
+
+                {/* Analysis result card when present */}
+                <div aria-live="polite">
+                  {result && (
+                    <AnalysisResultCard
+                      result={result}
+                      imagePreview={imagePreview}
+                      timestamp={resultTimestamp}
+                      onClear={handleClearResult}
+                    />
+                  )}
+                </div>
+
+                {/* Drag-and-drop file upload */}
+                <FileUploadZone
+                  status={uploadStatus}
+                  isDragging={isDragging}
+                  selectedFile={selectedFile}
+                  statusMessage={statusMessage}
+                  onFileSelect={handleFile}
+                  onDragStateChange={setIsDragging}
+                  onDismissError={() => {
+                    setUploadStatus('idle')
+                    setStatusMessage('')
+                    setSelectedFile(null)
+                  }}
+                />
+
+                {/* Compact recent scans preview */}
+                <RecentScansStrip
+                  scans={scanHistory}
+                  onInspectScan={handleInspectScan}
+                  onViewAll={() => setActiveTab('history')}
+                />
               </div>
-              <p className="medical-disclaimer">This response is purely statistical please check a doctor for more thorough treatment</p>
-            </article>
-          )}
-          {!result && <p className="message">{message}</p>}
-        </section>
-
-        <section className="drop-zone-wrapper">
-          <div
-            className={`drop-zone ${isDragging ? 'dragging' : ''}`}
-            onDragEnter={(event) => { event.preventDefault(); setIsDragging(true) }}
-            onDragOver={(event) => event.preventDefault()}
-            onDragLeave={() => setIsDragging(false)}
-            onDrop={(event) => { event.preventDefault(); setIsDragging(false); handleFile(event.dataTransfer.files[0]) }}
-            onClick={() => inputRef.current?.click()}
-            role="button"
-            tabIndex="0"
-            onKeyDown={(event) => event.key === 'Enter' && inputRef.current?.click()}
-          >
-            <input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(event) => handleFile(event.target.files[0])} />
-            <UploadIcon />
-            <div><strong>Drop X-ray image or PDF here</strong><span>JPG, PNG, WEBP, or PDF · Click to browse</span></div>
-            <kbd>⌘ V</kbd>
+            ) : (
+              <RecentScansView
+                scans={scanHistory}
+                onInspectScan={handleInspectScan}
+                onDeleteScan={handleDeleteScan}
+                onClearHistory={handleClearHistory}
+                onStartNewAnalysis={() => setActiveTab('analysis')}
+              />
+            )}
           </div>
-          <p className="privacy-note">Your file is processed only for this analysis and is not stored.</p>
-        </section>
-      </main>
+        </main>
+      </div>
     </div>
   )
 }
